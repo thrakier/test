@@ -33,12 +33,16 @@
   #win { display:none; background:#2f9e5e; color:#fff; padding:14px 18px; border-radius:12px; text-align:center; width:100%; font-weight:600; }
   #win.show { display:block; }
   button:focus-visible { outline:3px solid #fff; }
-  .best { color:var(--muted); font-size:.9rem; margin:0; text-align:center; }
+  .best { color:var(--text); font-size:.95rem; margin:0; text-align:center; font-variant-numeric: tabular-nums; }
+  .best:empty { display:none; }
   @media (max-width:380px) {
     body { padding:10px; }
+    .stats { gap:8px; }
     .stat { padding:8px 10px; }
     .stat b { font-size:1.2rem; }
+    .controls { gap:8px; }
     button, select { padding:8px 12px; }
+    .tile { font-size: clamp(.9rem, 5vw, 1.5rem); }
   }
 </style>
 </head>
@@ -94,6 +98,30 @@
   function saveBest() {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(best)); }
     catch (err) { /* Speichern nicht möglich (z. B. privater Modus) */ }
+  }
+
+  // Rekord für die aktuelle Größe aktualisieren; gibt true zurück, wenn verbessert.
+  function updateBest() {
+    const key = String(n);
+    const rec = best[key] || {};
+    let improved = false;
+    if (rec.bestMoves === undefined || moves < rec.bestMoves) { rec.bestMoves = moves; improved = true; }
+    if (rec.bestTime === undefined || elapsed < rec.bestTime) { rec.bestTime = elapsed; improved = true; }
+    if (improved) { best[key] = rec; saveBest(); }
+    renderBest();
+    return improved;
+  }
+
+  function renderBest() {
+    const rec = best[String(n)] || {};
+    if (rec.bestTime === undefined && rec.bestMoves === undefined) {
+      bestEl.textContent = 'Noch kein Rekord für ' + n + '×' + n + '.';
+      return;
+    }
+    const parts = [];
+    if (rec.bestMoves !== undefined) parts.push(rec.bestMoves + ' Züge');
+    if (rec.bestTime !== undefined) parts.push(fmt(rec.bestTime));
+    bestEl.textContent = 'Rekord ' + n + '×' + n + ': ' + parts.join(' · ');
   }
 
   function solved() {
@@ -153,13 +181,19 @@
   }
 
   function render() {
+    // Fokus vor dem Neuaufbau merken, damit Tastaturnutzer nicht "verloren" gehen.
+    const active = document.activeElement;
+    let focusVal = null;
+    if (active && active.classList && active.classList.contains('tile') && active.dataset.val !== undefined) {
+      focusVal = active.dataset.val;
+    }
     board.style.gridTemplateColumns = 'repeat(' + n + ', 1fr)';
     board.style.gridTemplateRows = 'repeat(' + n + ', 1fr)';
     board.textContent = '';
+    let focusTarget = null;
     tiles.forEach((v, i) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.setAttribute('role', 'gridcell');
       if (v === 0) {
         btn.className = 'tile';
         btn.disabled = true;
@@ -167,11 +201,15 @@
       } else {
         btn.className = 'tile' + (won ? ' won' : '');
         btn.textContent = String(v);
+        const r = Math.floor(i / n) + 1, c = (i % n) + 1;
         btn.dataset.i = String(i);
-        btn.setAttribute('aria-label', 'Kachel ' + v);
+        btn.dataset.val = String(v);
+        btn.setAttribute('aria-label', 'Kachel ' + v + ', Reihe ' + r + ', Spalte ' + c);
+        if (focusVal !== null && btn.dataset.val === focusVal) focusTarget = btn;
       }
       board.appendChild(btn);
     });
+    if (focusTarget) focusTarget.focus();
     movesEl.textContent = String(moves);
   }
 
@@ -197,16 +235,22 @@
     if (isSolved()) {
       won = true;
       stopTimer();
-      winEl.textContent = 'Gewonnen in ' + moves + ' Zügen und ' + fmt(elapsed) + '!';
+      const record = updateBest();
+      let msg = 'Gewonnen in ' + moves + ' Zügen und ' + fmt(elapsed) + '!';
+      if (record) msg += ' Neuer Rekord!';
+      winEl.textContent = msg;
       winEl.classList.add('show');
     }
     render();
   }
 
   // Pfeiltasten: die Kachel in Pfeilrichtung von der Lücke aus rückt in die Lücke.
+  const KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
   function onKey(e) {
-    const map = { ArrowUp: 1, ArrowDown: -1, ArrowLeft: 1, ArrowRight: -1 };
-    if (!(e.key in map) || won) return;
+    if (won || KEYS.indexOf(e.key) === -1) return;
+    // In Formularfeldern (z. B. Größenauswahl) keine Pfeiltasten abfangen.
+    const tag = e.target && e.target.tagName;
+    if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
     e.preventDefault();
     const b = tiles.indexOf(0);
     const r = Math.floor(b / n), c = b % n;
@@ -232,13 +276,43 @@
     winEl.textContent = '';
     timeEl.textContent = '00:00';
     render();
+    renderBest();
   }
 
   board.addEventListener('click', e => {
+    if (Date.now() - lastSwipe < 500) return; // Klick direkt nach Wischen ignorieren
     const t = e.target.closest('.tile');
     if (!t || t.disabled || t.dataset.i === undefined) return;
     applyMove(parseInt(t.dataset.i, 10));
   });
+
+  // Wischen (Touch): Richtung erkennen und passende Kachel verschieben.
+  let touchStartX = 0, touchStartY = 0;
+  board.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) return;
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+  }, { passive: true });
+  board.addEventListener('touchend', e => {
+    if (e.changedTouches.length !== 1 || won) return;
+    const dx = e.changedTouches[0].clientX - touchStartX;
+    const dy = e.changedTouches[0].clientY - touchStartY;
+    const absX = Math.abs(dx), absY = Math.abs(dy);
+    if (Math.max(absX, absY) < 24) return;
+    lastSwipe = Date.now();
+    const b = tiles.indexOf(0);
+    const r = Math.floor(b / n), c = b % n;
+    let from = -1;
+    if (absX > absY) {
+      if (dx < 0 && c < n - 1) from = b + 1;   // nach links wischen
+      else if (dx > 0 && c > 0) from = b - 1;  // nach rechts wischen
+    } else {
+      if (dy < 0 && r < n - 1) from = b + n;   // nach oben wischen
+      else if (dy > 0 && r > 0) from = b - n;  // nach unten wischen
+    }
+    if (from >= 0) applyMove(from);
+  }, { passive: true });
+
   document.addEventListener('keydown', onKey);
   restartBtn.addEventListener('click', reset);
   sizeEl.addEventListener('change', reset);
