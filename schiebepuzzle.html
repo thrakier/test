@@ -22,7 +22,7 @@
   button.primary { background:var(--accent); color:#1b1b1b; font-weight:600; }
   button:hover, button:focus-visible, select:focus-visible { outline:3px solid #fff; outline-offset:2px; }
   #board { display:grid; width:100%; aspect-ratio:1 / 1; gap:6px; padding:8px; background:var(--panel);
-           border-radius:16px; touch-action:manipulation; user-select:none; }
+           border-radius:16px; touch-action:none; user-select:none; }
   .tile { display:flex; align-items:center; justify-content:center; border:0; border-radius:10px; padding:0;
           background: linear-gradient(145deg, #4b8ee6, #2f6bc0); color:#fff; font-weight:700;
           font-size:clamp(1rem, 4.5vw, 2rem); cursor:pointer; box-shadow: 0 3px 0 #1d4a8a; min-width:0; min-height:0; }
@@ -33,6 +33,13 @@
   #win { display:none; background:#2f9e5e; color:#fff; padding:14px 18px; border-radius:12px; text-align:center; width:100%; font-weight:600; }
   #win.show { display:block; }
   button:focus-visible { outline:3px solid #fff; }
+  .best { color:var(--muted); font-size:.9rem; margin:0; text-align:center; }
+  @media (max-width:380px) {
+    body { padding:10px; }
+    .stat { padding:8px 10px; }
+    .stat b { font-size:1.2rem; }
+    button, select { padding:8px 12px; }
+  }
 </style>
 </head>
 <body>
@@ -51,9 +58,10 @@
     </select>
     <button id="restart" class="primary" type="button">Neu mischen</button>
   </div>
+  <p class="best" id="best" aria-live="polite"></p>
   <div id="win" role="status" aria-live="polite"></div>
-  <div id="board" role="grid" aria-label="Spielfeld"></div>
-  <p class="hint">Klicke oder wische eine Kachel neben der Lücke an, oder nutze die Pfeiltasten.</p>
+  <div id="board" role="group" aria-label="Spielfeld" aria-describedby="hint"></div>
+  <p class="hint" id="hint">Klicke eine Kachel neben der Lücke an, nutze die Pfeiltasten oder wische über das Spielfeld.</p>
 </main>
 
 <script>
@@ -65,6 +73,7 @@
   const winEl = document.getElementById('win');
   const sizeEl = document.getElementById('size');
   const restartBtn = document.getElementById('restart');
+  const bestEl = document.getElementById('best');
 
   let n = 4;
   let tiles = [];        // tiles[i] = Wert an Position i; 0 = Lücke
@@ -74,6 +83,18 @@
   let elapsed = 0;
   let timerId = null;
   let won = false;
+  let lastSwipe = 0;
+
+  const STORE_KEY = 'schiebepuzzle.best.v1';
+  let best = loadBest();
+  function loadBest() {
+    try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; }
+    catch (err) { return {}; }
+  }
+  function saveBest() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(best)); }
+    catch (err) { /* Speichern nicht möglich (z. B. privater Modus) */ }
+  }
 
   function solved() {
     const a = [];
