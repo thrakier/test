@@ -92,7 +92,22 @@
   const STORE_KEY = 'schiebepuzzle.best.v1';
   let best = loadBest();
   function loadBest() {
-    try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; }
+    // Nur ein echtes Objekt mit endlichen Zahlenwerten je Größe akzeptieren;
+    // fremde/korrumpierte Speicherinhalte werden verworfen statt später Fehler zu werfen.
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORE_KEY));
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+      const clean = {};
+      Object.keys(raw).forEach(function (k) {
+        const rec = raw[k];
+        if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return;
+        const out = {};
+        if (typeof rec.bestMoves === 'number' && Number.isFinite(rec.bestMoves)) out.bestMoves = rec.bestMoves;
+        if (typeof rec.bestTime === 'number' && Number.isFinite(rec.bestTime)) out.bestTime = rec.bestTime;
+        if (out.bestMoves !== undefined || out.bestTime !== undefined) clean[k] = out;
+      });
+      return clean;
+    }
     catch (err) { return {}; }
   }
   function saveBest() {
@@ -103,24 +118,28 @@
   // Rekord für die aktuelle Größe aktualisieren; gibt true zurück, wenn verbessert.
   function updateBest() {
     const key = String(n);
-    const rec = best[key] || {};
+    const rec = (best[key] && typeof best[key] === 'object' && !Array.isArray(best[key])) ? best[key] : {};
+    const prevMoves = Number.isFinite(rec.bestMoves) ? rec.bestMoves : Infinity;
+    const prevTime = Number.isFinite(rec.bestTime) ? rec.bestTime : Infinity;
     let improved = false;
-    if (rec.bestMoves === undefined || moves < rec.bestMoves) { rec.bestMoves = moves; improved = true; }
-    if (rec.bestTime === undefined || elapsed < rec.bestTime) { rec.bestTime = elapsed; improved = true; }
+    if (moves < prevMoves) { rec.bestMoves = moves; improved = true; }
+    if (elapsed < prevTime) { rec.bestTime = elapsed; improved = true; }
     if (improved) { best[key] = rec; saveBest(); }
-    renderBest();
+    try { renderBest(); } catch (err) { /* Anzeige darf den Sieg nicht verhindern */ }
     return improved;
   }
 
   function renderBest() {
     const rec = best[String(n)] || {};
-    if (rec.bestTime === undefined && rec.bestMoves === undefined) {
+    const hasMoves = Number.isFinite(rec.bestMoves);
+    const hasTime = Number.isFinite(rec.bestTime);
+    if (!hasMoves && !hasTime) {
       bestEl.textContent = 'Noch kein Rekord für ' + n + '×' + n + '.';
       return;
     }
     const parts = [];
-    if (rec.bestMoves !== undefined) parts.push(rec.bestMoves + ' Züge');
-    if (rec.bestTime !== undefined) parts.push(fmt(rec.bestTime));
+    if (hasMoves) parts.push(rec.bestMoves + ' Züge');
+    if (hasTime) parts.push(fmt(rec.bestTime));
     bestEl.textContent = 'Rekord ' + n + '×' + n + ': ' + parts.join(' · ');
   }
 
@@ -235,11 +254,14 @@
     if (isSolved()) {
       won = true;
       stopTimer();
-      const record = updateBest();
+      render(); // Gewinnzustand zuerst zeichnen, damit ein Speicherfehler den Sieg nie verschluckt.
+      let record = false;
+      try { record = updateBest(); } catch (err) { record = false; }
       let msg = 'Gewonnen in ' + moves + ' Zügen und ' + fmt(elapsed) + '!';
       if (record) msg += ' Neuer Rekord!';
       winEl.textContent = msg;
       winEl.classList.add('show');
+      return;
     }
     render();
   }
