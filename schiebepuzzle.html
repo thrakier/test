@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schiebepuzzle</title>
+<style>
+  :root { --bg:#1e2a38; --panel:#263547; --accent:#f4b942; --tile:#3d7dd8; --text:#eef3f8; --muted:#9fb0c3; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; min-height:100%; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         display:flex; align-items:flex-start; justify-content:center; padding:16px; }
+  main { width:100%; max-width:520px; display:flex; flex-direction:column; gap:16px; align-items:center; }
+  h1 { margin:8px 0 0; font-size:clamp(1.4rem, 4vw, 2rem); }
+  .stats { display:flex; gap:12px; width:100%; }
+  .stat { background:var(--panel); border-radius:12px; padding:10px 16px; flex:1; text-align:center; }
+  .stat span { display:block; font-size:.8rem; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+  .stat b { font-size:1.4rem; font-variant-numeric: tabular-nums; }
+  .controls { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; align-items:center; }
+  select, button { font: inherit; border:0; border-radius:10px; padding:10px 16px; cursor:pointer; }
+  select { background:var(--panel); color:var(--text); }
+  button.primary { background:var(--accent); color:#1b1b1b; font-weight:600; }
+  button:hover, button:focus-visible, select:focus-visible { outline:3px solid #fff; outline-offset:2px; }
+  #board { display:grid; width:100%; aspect-ratio:1 / 1; gap:6px; padding:8px; background:var(--panel);
+           border-radius:16px; touch-action:manipulation; user-select:none; }
+  .tile { display:flex; align-items:center; justify-content:center; border:0; border-radius:10px; padding:0;
+          background: linear-gradient(145deg, #4b8ee6, #2f6bc0); color:#fff; font-weight:700;
+          font-size:clamp(1rem, 4.5vw, 2rem); cursor:pointer; box-shadow: 0 3px 0 #1d4a8a; min-width:0; min-height:0; }
+  .tile:hover:not(:disabled) { filter: brightness(1.08); }
+  .tile:disabled { background: transparent; box-shadow:none; cursor:default; }
+  .tile.won { background: linear-gradient(145deg, #5ccf8a, #2f9e5e); box-shadow: 0 3px 0 #1d6b3d; }
+  .hint { color:var(--muted); font-size:.9rem; text-align:center; margin:0; }
+  #win { display:none; background:#2f9e5e; color:#fff; padding:14px 18px; border-radius:12px; text-align:center; width:100%; font-weight:600; }
+  #win.show { display:block; }
+  button:focus-visible { outline:3px solid #fff; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Schiebepuzzle</h1>
+  <div class="stats">
+    <div class="stat"><span>Züge</span><b id="moves">0</b></div>
+    <div class="stat"><span>Zeit</span><b id="time">00:00</b></div>
+  </div>
+  <div class="controls">
+    <label for="size">Größe</label>
+    <select id="size">
+      <option value="3">3 × 3</option>
+      <option value="4" selected>4 × 4</option>
+      <option value="5">5 × 5</option>
+    </select>
+    <button id="restart" class="primary" type="button">Neu mischen</button>
+  </div>
+  <div id="win" role="status" aria-live="polite"></div>
+  <div id="board" role="grid" aria-label="Spielfeld"></div>
+  <p class="hint">Klicke oder wische eine Kachel neben der Lücke an, oder nutze die Pfeiltasten.</p>
+</main>
+
+<script>
+(function () {
+  'use strict';
+  const board = document.getElementById('board');
+  const movesEl = document.getElementById('moves');
+  const timeEl = document.getElementById('time');
+  const winEl = document.getElementById('win');
+  const sizeEl = document.getElementById('size');
+  const restartBtn = document.getElementById('restart');
+
+  let n = 4;
+  let tiles = [];        // tiles[i] = Wert an Position i; 0 = Lücke
+  let moves = 0;
+  let started = false;
+  let startTs = 0;
+  let elapsed = 0;
+  let timerId = null;
+  let won = false;
+
+  function solved() {
+    const a = [];
+    for (let i = 1; i < n * n; i++) a.push(i);
+    a.push(0);
+    return a;
+  }
+
+  // Mischen durch zufällige legale Züge ab dem Zielzustand -> immer lösbar.
+  function shuffle() {
+    const a = solved();
+    let blank = n * n - 1;
+    let prev = -1;
+    const steps = n * n * 200;
+    for (let s = 0; s < steps; s++) {
+      const r = Math.floor(blank / n), c = blank % n;
+      const opts = [];
+      if (r > 0) opts.push(blank - n);
+      if (r < n - 1) opts.push(blank + n);
+      if (c > 0) opts.push(blank - 1);
+      if (c < n - 1) opts.push(blank + 1);
+      const filtered = opts.filter(p => p !== prev);
+      const pool = filtered.length ? filtered : opts;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      a[blank] = a[pick];
+      a[pick] = 0;
+      prev = blank;
+      blank = pick;
+    }
+    const goal = solved();
+    if (a.every((v, i) => v === goal[i])) return shuffle();
+    return a;
+  }
+
+  function fmt(ms) {
+    const s = Math.floor(ms / 1000);
+    const m = Math.floor(s / 60);
+    return String(m).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function tick() {
+    elapsed = Date.now() - startTs;
+    timeEl.textContent = fmt(elapsed);
+  }
+
+  function startTimer() {
+    started = true;
+    startTs = Date.now() - elapsed;
+    timerId = setInterval(tick, 250);
+  }
+
+  function stopTimer() {
+    clearInterval(timerId);
+    timerId = null;
+    tick();
+  }
+
+  function render() {
+    board.style.gridTemplateColumns = 'repeat(' + n + ', 1fr)';
+    board.style.gridTemplateRows = 'repeat(' + n + ', 1fr)';
+    board.textContent = '';
+    tiles.forEach((v, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('role', 'gridcell');
+      if (v === 0) {
+        btn.className = 'tile';
+        btn.disabled = true;
+        btn.setAttribute('aria-label', 'Lücke');
+      } else {
+        btn.className = 'tile' + (won ? ' won' : '');
+        btn.textContent = String(v);
+        btn.dataset.i = String(i);
+        btn.setAttribute('aria-label', 'Kachel ' + v);
+      }
+      board.appendChild(btn);
+    });
+    movesEl.textContent = String(moves);
+  }
+
+  function adjacent(i, j) {
+    const ri = Math.floor(i / n), ci = i % n;
+    const rj = Math.floor(j / n), cj = j % n;
+    return (ri === rj && Math.abs(ci - cj) === 1) || (ci === cj && Math.abs(ri - rj) === 1);
+  }
+
+  function isSolved() {
+    const goal = solved();
+    return tiles.every((v, i) => v === goal[i]);
+  }
+
+  function applyMove(i) {
+    if (won) return;
+    const b = tiles.indexOf(0);
+    if (!adjacent(i, b)) return;
+    if (!started) startTimer();
+    tiles[b] = tiles[i];
+    tiles[i] = 0;
+    moves++;
+    if (isSolved()) {
+      won = true;
+      stopTimer();
+      winEl.textContent = 'Gewonnen in ' + moves + ' Zügen und ' + fmt(elapsed) + '!';
+      winEl.classList.add('show');
+    }
+    render();
+  }
+
+  // Pfeiltasten: die Kachel in Pfeilrichtung von der Lücke aus rückt in die Lücke.
+  function onKey(e) {
+    const map = { ArrowUp: 1, ArrowDown: -1, ArrowLeft: 1, ArrowRight: -1 };
+    if (!(e.key in map) || won) return;
+    e.preventDefault();
+    const b = tiles.indexOf(0);
+    const r = Math.floor(b / n), c = b % n;
+    let from = -1;
+    if (e.key === 'ArrowUp' && r < n - 1) from = b + n;
+    else if (e.key === 'ArrowDown' && r > 0) from = b - n;
+    else if (e.key === 'ArrowLeft' && c < n - 1) from = b + 1;
+    else if (e.key === 'ArrowRight' && c > 0) from = b - 1;
+    if (from >= 0) applyMove(from);
+  }
+
+  function reset() {
+    stopTimer();
+    clearInterval(timerId);
+    timerId = null;
+    started = false;
+    elapsed = 0;
+    moves = 0;
+    won = false;
+    n = parseInt(sizeEl.value, 10) || 4;
+    tiles = shuffle();
+    winEl.classList.remove('show');
+    winEl.textContent = '';
+    timeEl.textContent = '00:00';
+    render();
+  }
+
+  board.addEventListener('click', e => {
+    const t = e.target.closest('.tile');
+    if (!t || t.disabled || t.dataset.i === undefined) return;
+    applyMove(parseInt(t.dataset.i, 10));
+  });
+  document.addEventListener('keydown', onKey);
+  restartBtn.addEventListener('click', reset);
+  sizeEl.addEventListener('change', reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>
