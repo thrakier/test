@@ -39,12 +39,45 @@
   .best:empty { display:none; }
   @media (max-width:380px) {
     body { padding:10px; }
+    main { gap:10px; }
+    h1 { margin:0; }
     .stats { gap:8px; }
     .stat { padding:8px 10px; }
     .stat b { font-size:1.2rem; }
     .controls { gap:8px; }
     button, select { padding:8px 12px; }
     .tile { font-size: clamp(.9rem, 5vw, 1.5rem); }
+  }
+  /* Querformat auf flachen Handy-Displays: Spielfeld rechts mit Höhenbegrenzung,
+     Bedienung links, damit das quadratische Feld nicht hochkant herausragt. */
+  @media (orientation: landscape) and (max-height:560px) {
+    body { padding:10px; }
+    main {
+      display:grid;
+      max-width:100%;
+      grid-template-columns:minmax(0,1fr) auto;
+      grid-template-areas:
+        "title board"
+        "stats board"
+        "controls board"
+        "best board"
+        "win board"
+        "hint board";
+      gap:8px 16px;
+      align-items:start;
+    }
+    h1 { grid-area:title; margin:0; font-size:clamp(1.2rem, 4vh, 1.6rem); }
+    .stats { grid-area:stats; }
+    .controls { grid-area:controls; justify-content:flex-start; }
+    .best { grid-area:best; text-align:left; }
+    #win { grid-area:win; }
+    .hint { grid-area:hint; text-align:left; }
+    #board {
+      grid-area:board;
+      width:auto;
+      height:min(calc(100vh - 20px), 520px);
+      height:min(calc(100dvh - 20px), 520px);
+    }
   }
 </style>
 </head>
