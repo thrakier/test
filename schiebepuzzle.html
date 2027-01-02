@@ -79,6 +79,20 @@
       height:min(calc(100dvh - 20px), 520px);
     }
   }
+  /* Sehr flache Querformate (z. B. 320 px hoch): linke Spalte kompakter halten,
+     damit Titel, Statistik, Bedienung, Rekord und Hinweis ohne Überlauf passen. */
+  @media (orientation: landscape) and (max-height:400px) {
+    main { gap:4px 16px; }
+    h1 { font-size:clamp(1rem, 3.5vh, 1.3rem); }
+    .stats { gap:6px; }
+    .stat { padding:6px 8px; }
+    .stat span { font-size:.7rem; }
+    .stat b { font-size:1.1rem; }
+    .controls { gap:6px; }
+    .controls button, .controls select { padding:6px 10px; font-size:.9rem; }
+    .best { font-size:.8rem; line-height:1.2; }
+    .hint { font-size:.72rem; line-height:1.2; }
+  }
 </style>
 </head>
 <body>
