@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Schiebepuzzle</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%233d7dd8'/%3E%3C/svg%3E">
 <style>
   :root { --bg:#1e2a38; --panel:#263547; --accent:#f4b942; --tile:#3d7dd8; --text:#eef3f8; --muted:#9fb0c3; }
   * { box-sizing: border-box; }
@@ -27,7 +28,8 @@
           background: linear-gradient(145deg, #4b8ee6, #2f6bc0); color:#fff; font-weight:700;
           font-size:clamp(1rem, 4.5vw, 2rem); cursor:pointer; box-shadow: 0 3px 0 #1d4a8a; min-width:0; min-height:0; }
   .tile:hover:not(:disabled) { filter: brightness(1.08); }
-  .tile:disabled { background: transparent; box-shadow:none; cursor:default; }
+  .tile.blank { background: transparent; box-shadow:none; cursor:default; }
+  .tile.movable { box-shadow: 0 3px 0 #1d4a8a, 0 0 0 2px var(--accent) inset; }
   .tile.won { background: linear-gradient(145deg, #5ccf8a, #2f9e5e); box-shadow: 0 3px 0 #1d6b3d; }
   .hint { color:var(--muted); font-size:.9rem; text-align:center; margin:0; }
   #win { display:none; background:#2f9e5e; color:#fff; padding:14px 18px; border-radius:12px; text-align:center; width:100%; font-weight:600; }
@@ -60,12 +62,12 @@
       <option value="4" selected>4 × 4</option>
       <option value="5">5 × 5</option>
     </select>
-    <button id="restart" class="primary" type="button">Neu mischen</button>
+    <button id="restart" class="primary" type="button" aria-keyshortcuts="R">Neu mischen</button>
   </div>
   <p class="best" id="best" aria-live="polite"></p>
-  <div id="win" role="status" aria-live="polite"></div>
-  <div id="board" role="group" aria-label="Spielfeld" aria-describedby="hint"></div>
-  <p class="hint" id="hint">Klicke eine Kachel neben der Lücke an, nutze die Pfeiltasten oder wische über das Spielfeld.</p>
+  <div id="win" role="status" aria-live="polite" tabindex="-1"></div>
+  <div id="board" role="group" aria-label="Spielfeld" aria-describedby="hint" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"></div>
+  <p class="hint" id="hint">Klicke eine Kachel neben der Lücke an, nutze die Pfeiltasten oder wische über das Spielfeld. Mit <kbd>R</kbd> mischst du neu.</p>
 </main>
 
 <script>
@@ -87,24 +89,33 @@
   let elapsed = 0;
   let timerId = null;
   let won = false;
+  let paused = false;
   let lastSwipe = 0;
 
   const STORE_KEY = 'schiebepuzzle.best.v1';
+  const SIZE_KEY = 'schiebepuzzle.size.v1';
+  const SIZES = [3, 4, 5];
+  // Rekordwerte nur als ganze, nicht-negative Zahlen in plausibler Größenordnung akzeptieren.
+  function cleanMoves(v) { return Number.isInteger(v) && v >= 1 && v <= 1000000 ? v : undefined; }
+  function cleanTime(v) { return Number.isInteger(v) && v >= 0 && v <= 1000000000 ? v : undefined; }
+
   let best = loadBest();
   function loadBest() {
-    // Nur ein echtes Objekt mit endlichen Zahlenwerten je Größe akzeptieren;
-    // fremde/korrumpierte Speicherinhalte werden verworfen statt später Fehler zu werfen.
+    // Nur echte Objekte mit plausiblen Zahlenwerten erlaubter Größen lesen; zusätzlich nur die
+    // bekannten Größenschlüssel übernehmen (kein Übernehmen fremder Schlüssel).
     try {
       const raw = JSON.parse(localStorage.getItem(STORE_KEY));
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
       const clean = {};
-      Object.keys(raw).forEach(function (k) {
-        const rec = raw[k];
+      SIZES.forEach(function (size) {
+        const rec = raw[String(size)];
         if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return;
         const out = {};
-        if (typeof rec.bestMoves === 'number' && Number.isFinite(rec.bestMoves)) out.bestMoves = rec.bestMoves;
-        if (typeof rec.bestTime === 'number' && Number.isFinite(rec.bestTime)) out.bestTime = rec.bestTime;
-        if (out.bestMoves !== undefined || out.bestTime !== undefined) clean[k] = out;
+        const m = cleanMoves(rec.bestMoves);
+        const t = cleanTime(rec.bestTime);
+        if (m !== undefined) out.bestMoves = m;
+        if (t !== undefined) out.bestTime = t;
+        if (out.bestMoves !== undefined || out.bestTime !== undefined) clean[String(size)] = out;
       });
       return clean;
     }
@@ -119,11 +130,12 @@
   function updateBest() {
     const key = String(n);
     const rec = (best[key] && typeof best[key] === 'object' && !Array.isArray(best[key])) ? best[key] : {};
-    const prevMoves = Number.isFinite(rec.bestMoves) ? rec.bestMoves : Infinity;
-    const prevTime = Number.isFinite(rec.bestTime) ? rec.bestTime : Infinity;
+    const prevMoves = cleanMoves(rec.bestMoves) !== undefined ? rec.bestMoves : Infinity;
+    const prevTime = cleanTime(rec.bestTime) !== undefined ? rec.bestTime : Infinity;
     let improved = false;
-    if (moves < prevMoves) { rec.bestMoves = moves; improved = true; }
-    if (elapsed < prevTime) { rec.bestTime = elapsed; improved = true; }
+    if (cleanMoves(moves) !== undefined && moves < prevMoves) { rec.bestMoves = moves; improved = true; }
+    const curTime = Math.round(elapsed);
+    if (cleanTime(curTime) !== undefined && curTime < prevTime) { rec.bestTime = curTime; improved = true; }
     if (improved) { best[key] = rec; saveBest(); }
     try { renderBest(); } catch (err) { /* Anzeige darf den Sieg nicht verhindern */ }
     return improved;
@@ -131,8 +143,8 @@
 
   function renderBest() {
     const rec = best[String(n)] || {};
-    const hasMoves = Number.isFinite(rec.bestMoves);
-    const hasTime = Number.isFinite(rec.bestTime);
+    const hasMoves = cleanMoves(rec.bestMoves) !== undefined;
+    const hasTime = cleanTime(rec.bestTime) !== undefined;
     if (!hasMoves && !hasTime) {
       bestEl.textContent = 'Noch kein Rekord für ' + n + '×' + n + '.';
       return;
@@ -183,12 +195,30 @@
   }
 
   function tick() {
-    elapsed = Date.now() - startTs;
+    if (!paused) elapsed = Date.now() - startTs;
     timeEl.textContent = fmt(elapsed);
   }
 
   function startTimer() {
     started = true;
+    paused = false;
+    startTs = Date.now() - elapsed;
+    timerId = setInterval(tick, 250);
+  }
+
+  // Timer anhalten, solange der Tab im Hintergrund ist, damit Rekorde fair bleiben.
+  function pauseTimer() {
+    if (!started || won || paused) return;
+    elapsed = Date.now() - startTs;
+    paused = true;
+    clearInterval(timerId);
+    timerId = null;
+    timeEl.textContent = fmt(elapsed);
+  }
+
+  function resumeTimer() {
+    if (!started || won || !paused) return;
+    paused = false;
     startTs = Date.now() - elapsed;
     timerId = setInterval(tick, 250);
   }
@@ -196,7 +226,10 @@
   function stopTimer() {
     clearInterval(timerId);
     timerId = null;
-    tick();
+    // Nur bei laufendem Timer neu messen; im pausierten Zustand bleibt elapsed gültig.
+    if (started && !paused) elapsed = Date.now() - startTs;
+    paused = false;
+    timeEl.textContent = fmt(elapsed);
   }
 
   function render() {
@@ -210,22 +243,29 @@
     board.style.gridTemplateRows = 'repeat(' + n + ', 1fr)';
     board.textContent = '';
     let focusTarget = null;
+    const blank = tiles.indexOf(0);
     tiles.forEach((v, i) => {
+      if (v === 0) {
+        // Lücke als nicht-interaktives Element: bleibt für Screenreader benannt,
+        // ist aber kein fokussierbares (deaktiviertes) Bedienelement.
+        const gap = document.createElement('div');
+        gap.className = 'tile blank';
+        gap.setAttribute('role', 'img');
+        gap.setAttribute('aria-label', 'Lücke');
+        board.appendChild(gap);
+        return;
+      }
       const btn = document.createElement('button');
       btn.type = 'button';
-      if (v === 0) {
-        btn.className = 'tile';
-        btn.disabled = true;
-        btn.setAttribute('aria-label', 'Lücke');
-      } else {
-        btn.className = 'tile' + (won ? ' won' : '');
-        btn.textContent = String(v);
-        const r = Math.floor(i / n) + 1, c = (i % n) + 1;
-        btn.dataset.i = String(i);
-        btn.dataset.val = String(v);
-        btn.setAttribute('aria-label', 'Kachel ' + v + ', Reihe ' + r + ', Spalte ' + c);
-        if (focusVal !== null && btn.dataset.val === focusVal) focusTarget = btn;
-      }
+      const movable = !won && adjacent(i, blank);
+      btn.className = 'tile' + (won ? ' won' : (movable ? ' movable' : ''));
+      btn.textContent = String(v);
+      const r = Math.floor(i / n) + 1, c = (i % n) + 1;
+      btn.dataset.i = String(i);
+      btn.dataset.val = String(v);
+      btn.setAttribute('aria-label', 'Kachel ' + v + ', Reihe ' + r + ', Spalte ' + c + (movable ? ', beweglich' : ''));
+      if (won) btn.disabled = true;
+      if (focusVal !== null && btn.dataset.val === focusVal) focusTarget = btn;
       board.appendChild(btn);
     });
     if (focusTarget) focusTarget.focus();
@@ -259,8 +299,9 @@
       try { record = updateBest(); } catch (err) { record = false; }
       let msg = 'Gewonnen in ' + moves + ' Zügen und ' + fmt(elapsed) + '!';
       if (record) msg += ' Neuer Rekord!';
+      winEl.classList.add('show'); // erst sichtbar machen, damit die Live-Region den Text ansagt
       winEl.textContent = msg;
-      winEl.classList.add('show');
+      try { winEl.focus(); } catch (err) { /* Fokus ist optional */ }
       return;
     }
     render();
@@ -269,10 +310,13 @@
   // Pfeiltasten: die Kachel in Pfeilrichtung von der Lücke aus rückt in die Lücke.
   const KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
   function onKey(e) {
-    if (won || KEYS.indexOf(e.key) === -1) return;
-    // In Formularfeldern (z. B. Größenauswahl) keine Pfeiltasten abfangen.
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    // In Formularfeldern (z. B. Größenauswahl) keine Tasten abfangen.
     const tag = e.target && e.target.tagName;
     if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
+    // Tastenkürzel zum Neumischen (auch nach dem Gewinn).
+    if (e.key === 'r' || e.key === 'R') { e.preventDefault(); reset(); return; }
+    if (won || KEYS.indexOf(e.key) === -1) return;
     e.preventDefault();
     const b = tiles.indexOf(0);
     const r = Math.floor(b / n), c = b % n;
@@ -292,12 +336,21 @@
     elapsed = 0;
     moves = 0;
     won = false;
-    n = parseInt(sizeEl.value, 10) || 4;
+    // Nach einem Sieg liegt der Fokus auf der Gewinnmeldung; beim Neustart per R
+    // soll er zurück auf eine spielbare Kachel wandern (Tastaturbedienung bleibt sofort möglich).
+    const wasWinFocused = document.activeElement === winEl;
+    const chosen = parseInt(sizeEl.value, 10);
+    n = SIZES.indexOf(chosen) !== -1 ? chosen : 4;
+    try { localStorage.setItem(SIZE_KEY, String(n)); } catch (err) { /* optional */ }
     tiles = shuffle();
     winEl.classList.remove('show');
     winEl.textContent = '';
     timeEl.textContent = '00:00';
     render();
+    if (wasWinFocused) {
+      const target = board.querySelector('.tile.movable') || board.querySelector('button.tile');
+      if (target) { try { target.focus(); } catch (err) { /* Fokus ist optional */ } }
+    }
     renderBest();
   }
 
@@ -308,20 +361,29 @@
     applyMove(parseInt(t.dataset.i, 10));
   });
 
-  // Wischen (Touch): Richtung erkennen und passende Kachel verschieben.
-  let touchStartX = 0, touchStartY = 0;
+  // Wischen (Touch): nur genau eine Geste ab dem ersten Finger auswerten.
+  // Mehrfingerberührungen, abgebrochene Gesten (touchcancel) und unpassende Finger
+  // verwerfen, damit kein Phantomzug aus veralteten Startkoordinaten entsteht.
+  let touchId = null, touchStartX = 0, touchStartY = 0;
+  function cancelTouch() { touchId = null; }
   board.addEventListener('touchstart', e => {
-    if (e.touches.length !== 1) return;
+    if (e.touches.length !== 1) { cancelTouch(); return; }
+    touchId = e.touches[0].identifier;
     touchStartX = e.touches[0].clientX;
     touchStartY = e.touches[0].clientY;
   }, { passive: true });
+  board.addEventListener('touchcancel', cancelTouch, { passive: true });
   board.addEventListener('touchend', e => {
-    if (e.changedTouches.length !== 1 || won) return;
-    const dx = e.changedTouches[0].clientX - touchStartX;
-    const dy = e.changedTouches[0].clientY - touchStartY;
+    const id = touchId;
+    if (id === null) return;
+    if (e.touches.length !== 0) return; // ein weiterer Finger ist noch auf dem Feld
+    cancelTouch();
+    if (won || e.changedTouches.length !== 1 || e.changedTouches[0].identifier !== id) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - touchStartX;
+    const dy = t.clientY - touchStartY;
     const absX = Math.abs(dx), absY = Math.abs(dy);
     if (Math.max(absX, absY) < 24) return;
-    lastSwipe = Date.now();
     const b = tiles.indexOf(0);
     const r = Math.floor(b / n), c = b % n;
     let from = -1;
@@ -332,12 +394,23 @@
       if (dy < 0 && r < n - 1) from = b + n;   // nach oben wischen
       else if (dy > 0 && r > 0) from = b - n;  // nach unten wischen
     }
-    if (from >= 0) applyMove(from);
+    if (from < 0) return;
+    lastSwipe = Date.now();
+    applyMove(from);
   }, { passive: true });
 
   document.addEventListener('keydown', onKey);
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) pauseTimer(); else resumeTimer();
+  });
   restartBtn.addEventListener('click', reset);
   sizeEl.addEventListener('change', reset);
+
+  // Zuletzt gewählte Größe wiederherstellen (nur erlaubte Werte aus dem Speicher).
+  try {
+    const savedSize = parseInt(localStorage.getItem(SIZE_KEY), 10);
+    if (SIZES.indexOf(savedSize) !== -1) sizeEl.value = String(savedSize);
+  } catch (err) { /* Speicher nicht verfügbar */ }
 
   reset();
 })();
